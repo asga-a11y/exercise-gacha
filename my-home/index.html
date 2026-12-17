@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>오늘의 운동 뽑기</title>
+<style>
+  :root { --bg:#1b1b2f; --panel:#262645; --ink:#f4f1de; --sub:#9a98b8; --accent:#ffd23f; --red:#ee4266; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:var(--bg); color:var(--ink);
+         font-family:"DotGothic16","Galmuri11","Malgun Gothic",monospace; display:flex; flex-direction:column;
+         align-items:center; padding:14px; }
+  h1 { font-size:1.25rem; margin:6px 0 2px; letter-spacing:1px; color:var(--accent); text-shadow:2px 2px 0 #000; }
+  .sub { color:var(--sub); font-size:.85rem; margin-bottom:10px; }
+  canvas { image-rendering:pixelated; image-rendering:crisp-edges; }
+  .wrap { width:100%; max-width:420px; display:flex; flex-direction:column; align-items:center; gap:12px; }
+  .box { width:100%; background:var(--panel); border:4px solid #000; box-shadow:inset 0 0 0 4px #3d3d6b; padding:14px; text-align:center; }
+  #machine { width:288px; height:336px; max-width:100%; }
+  .pull { width:100%; padding:16px; font:inherit; font-size:1.25rem; font-weight:700; color:#fff; background:var(--red);
+          border:4px solid #000; box-shadow:0 6px 0 #8d1f3a; cursor:pointer; }
+  .pull:active { transform:translateY(4px); box-shadow:0 2px 0 #8d1f3a; }
+  .pull:disabled { background:#555; box-shadow:0 6px 0 #333; cursor:default; }
+  #result { display:none; }
+  #result.show { display:block; animation:pop .4s steps(5); }
+  @keyframes pop { 0%{transform:scale(.3)} 100%{transform:scale(1)} }
+  #sprite { width:192px; height:192px; background:#0f0f1e; border:4px solid #000; }
+  .rar { display:inline-block; padding:2px 10px; border:3px solid #000; font-weight:700; margin:8px 0 2px; color:#000; }
+  .N{background:#b8b8c8}.R{background:#6ec6ff}.SR{background:#c77dff}.SSR{background:#ffd23f}
+  #name { font-size:1.9rem; font-weight:700; margin:4px 0; }
+  #desc { color:var(--sub); font-size:.95rem; }
+  h2 { margin:0 0 8px; font-size:1rem; color:var(--accent); }
+  #dex { display:grid; grid-template-columns:repeat(5,1fr); gap:6px; }
+  #dex div { background:#0f0f1e; border:3px solid #000; padding:2px; font-size:.65rem; }
+  #dex canvas { width:100%; height:auto; display:block; }
+  #dex .lock canvas { filter:brightness(0); opacity:.5; }
+  #hist { list-style:none; margin:0; padding:0; text-align:left; font-size:.9rem; max-height:150px; overflow:auto; }
+  #hist li { padding:3px 0; border-bottom:1px dashed #3d3d6b; display:flex; justify-content:space-between; }
+  #status { font-size:.75rem; color:var(--sub); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div style="text-align:center">
+    <h1>★ 오늘의 운동 뽑기 ★</h1>
+    <div class="sub">레버를 당겨서 오늘 할 운동을 뽑아요!</div>
+  </div>
+
+  <div class="box"><canvas id="machine" width="96" height="112"></canvas></div>
+  <button class="pull" id="pull">뽑기!</button>
+
+  <div class="box" id="result">
+    <canvas id="sprite" width="16" height="16"></canvas><br>
+    <span class="rar" id="rar"></span>
+    <div id="name"></div>
+    <div id="desc"></div>
+  </div>
+
+  <div class="box"><h2>운동 도감</h2><div id="dex"></div></div>
+  <div class="box"><h2>최근 뽑기</h2><ul id="hist"></ul><div id="status"></div></div>
+</div>
+
+<script src="config.js"></script>
+<script>
+/* ---------- 데이터 ---------- */
+const EXERCISES = [
+  { id:"walk",      name:"걷기",     rar:"N",   w:35, desc:"가볍게 30분 산책! 이어폰 끼고 출발~" },
+  { id:"run",       name:"런닝",     rar:"R",   w:25, desc:"20분 달리기! 숨이 차면 걷다 뛰다 해도 OK." },
+  { id:"badminton", name:"배드민턴", rar:"R",   w:17, desc:"셔틀콕 랠리 30분! 친구를 불러봐요." },
+  { id:"tennis",    name:"테니스",   rar:"SR",  w:13, desc:"코트로 GO! 40분 스트로크 연습." },
+  { id:"fight",     name:"격투",     rar:"SSR", w:10, desc:"샌드백 · 섀도복싱 15분! 땀이 쏟아져요." },
+];
+const RAR_LABEL = { N:"일반", R:"레어", SR:"슈퍼레어", SSR:"전설" };
+
+/* ---------- 도트 스프라이트 (16x16) ---------- */
+const C = { skin:"#f5c9a0", hair:"#3b2a20", eye:"#111", short:"#2b4c7e", shoe:"#f4f1de", sole:"#222",
+            red:"#ee4266", yel:"#ffd23f", grn:"#3bb273", wht:"#ffffff", gry:"#9a98b8", blu:"#4ea8de", sweat:"#8ecae6" };
+function newGrid(){ return Array.from({length:16},()=>Array(16).fill(null)); }
+function P(g,x,y,c){ if(x>=0&&x<16&&y>=0&&y<16) g[y][x]=c; }
+function R(g,x,y,w,h,c){ for(let j=0;j<h;j++)for(let i=0;i<w;i++)P(g,x+i,y+j,c); }
+function person(g,{dx=0,dy=0,shirt=C.red,band=null}={}){
+  const x=6+dx,y=2+dy;
+  R(g,x,y,4,1,C.hair); P(g,x,y+1,C.hair); R(g,x+1,y+1,3,3,C.skin); P(g,x,y+2,C.skin); P(g,x,y+3,C.skin);
+  P(g,x+2,y+2,C.eye); P(g,x+3,y+2,C.eye);
+  if(band) R(g,x,y+1,4,1,band);
+  R(g,x,y+4,4,4,shirt);               // 몸통
+  R(g,x,y+8,4,2,C.short);             // 반바지
+}
+function leg(g,pts){ pts.forEach(([x,y,c])=>P(g,x,y,c||C.skin)); }
+function shoe(g,x,y){ R(g,x,y,2,1,C.shoe); R(g,x,y+1,2,1,C.sole); }
+
+const DRAW = {
+  walk(g,f){
+    const b=f?-1:0; person(g,{dy:b,shirt:C.grn});
+    if(!f){ leg(g,[[6,12],[6,13]]);leg(g,[[9,12],[9,13]]); P(g,5,6+b+0,C.skin);P(g,5,7,C.skin); P(g,10,7,C.skin);P(g,10,8,C.skin);
+            R(g,5,14,2,1,C.shoe);R(g,5,15,2,1,C.sole);R(g,9,14,2,1,C.shoe);R(g,9,15,2,1,C.sole); }
+    else  { leg(g,[[7,11],[7,12],[7,13]]);leg(g,[[8,11],[8,12],[8,13]]); P(g,5,6,C.skin);P(g,5,7,C.skin);P(g,10,6,C.skin);P(g,10,7,C.skin);
+            R(g,6,14,2,1,C.shoe);R(g,6,15,2,1,C.sole);R(g,8,14,2,1,C.shoe);R(g,8,15,2,1,C.sole); }
+    P(g,12,3,C.yel); P(g,13,2,C.yel); // 해
+  },
+  run(g,f){
+    person(g,{dx:1,dy:f?-1:0,shirt:C.blu,band:C.red});
+    if(!f){ leg(g,[[7,12],[6,13],[5,14]]); leg(g,[[10,12],[11,13],[11,14]]); shoe(g,3,14); shoe(g,11,15-1+0);
+            P(g,6,7,C.skin);P(g,5,8,C.skin);P(g,5,9,C.skin); P(g,11,6,C.skin);P(g,12,5,C.skin);P(g,12,4,C.skin); }
+    else  { leg(g,[[8,11],[9,12],[9,13]]); leg(g,[[7,11],[7,12],[6,13]]); shoe(g,9,14); shoe(g,5,14);
+            P(g,6,6,C.skin);P(g,5,7,C.skin);P(g,4,7,C.skin); P(g,11,7,C.skin);P(g,12,8,C.skin);P(g,12,9,C.skin); }
+    for(let i=0;i<3;i++){ R(g,0,5+i*3+(f?1:0),3-(i%2),1,C.gry); } // 속도선
+    P(g,9+1,1+(f?0:1),C.sweat);
+  },
+  fight(g,f){
+    person(g,{dx:f?1:0,shirt:C.red,band:C.yel});
+    const ox=f?1:0;
+    leg(g,[[6+ox,12],[5+ox,13]]); leg(g,[[9+ox,12],[10+ox,13]]); shoe(g,4+ox,14); shoe(g,10+ox,14);
+    P(g,5+ox,7,C.skin);P(g,5+ox,8,C.skin);R(g,4+ox,5,2,3,C.red);            // 뒷주먹 글러브
+    if(f){ R(g,11,7,3,1,C.skin); R(g,13,6,3,3,C.red); P(g,15,4,C.yel);P(g,14,3,C.yel);P(g,15,10,C.yel); } // 펀치!
+    else { R(g,10,7,1,1,C.skin); R(g,11,6,2,3,C.red); }
+  },
+  tennis(g,f){
+    person(g,{shirt:C.wht,band:C.grn});
+    leg(g,[[6,12],[6,13]]);leg(g,[[9,12],[9,13]]); shoe(g,5,14); shoe(g,9,14);
+    P(g,5,7,C.skin);P(g,5,8,C.skin);
+    if(!f){ P(g,10,7,C.skin);P(g,11,6,C.skin); P(g,12,5,C.gry);P(g,12,4,C.gry); R(g,12,1,3,1,C.grn);R(g,11,2,1,3,C.grn);R(g,15,2,1,3,C.grn);R(g,12,2,3,3,C.wht); R(g,12,5,3,1,C.grn);
+            P(g,14,0,C.yel); }
+    else  { P(g,10,6,C.skin);P(g,11,5,C.skin); R(g,12,2,3,1,C.grn);R(g,11,3,1,3,C.grn);R(g,15,3,1,3,C.grn);R(g,12,3,3,3,C.wht);R(g,12,6,3,1,C.grn); P(g,13,7,C.gry);P(g,13,8,C.gry);
+            P(g,15,1,C.yel);P(g,14,1,C.yel);P(g,15,0,C.yel); }
+  },
+  badminton(g,f){
+    person(g,{shirt:C.yel,band:C.blu});
+    leg(g,[[6,12],[6,13]]);leg(g,[[9,12],[9,13]]); shoe(g,5,14); shoe(g,9,14);
+    P(g,5,7,C.skin);P(g,5,8,C.skin);
+    if(!f){ P(g,10,6,C.skin);P(g,11,5,C.skin); P(g,12,4,C.gry); R(g,12,1,2,3,C.wht);R(g,11,1,1,3,C.grn);R(g,14,1,1,3,C.grn);R(g,12,0,2,1,C.grn);
+            P(g,15,6,C.wht);P(g,15,5,C.red);P(g,14,6,C.wht); }
+    else  { P(g,10,7,C.skin);P(g,11,7,C.skin); P(g,12,7,C.gry);P(g,13,7,C.gry); R(g,14,5,2,3,C.wht);R(g,13,5,1,3,C.grn);R(g,16-1,4,1,1,C.grn);
+            P(g,15,2,C.wht);P(g,15,1,C.red);P(g,14,2,C.wht); }
+  },
+};
+function drawSprite(canvas,id,f){
+  const g=newGrid(); DRAW[id](g,f);
+  const ctx=canvas.getContext("2d"); ctx.clearRect(0,0,16,16);
+  g.forEach((row,y)=>row.forEach((c,x)=>{ if(c){ ctx.fillStyle=c; ctx.fillRect(x,y,1,1);} }));
+}
+
+/* ---------- 뽑기 기계 ---------- */
+const mc=document.getElementById("machine"), mx=mc.getContext("2d");
+const CAPS=["#ee4266","#ffd23f","#3bb273","#4ea8de","#c77dff","#ff9f1c"];
+const caps=Array.from({length:14},(_,i)=>({x:22+(i%5)*10+(Math.floor(i/5)%2)*4, y:30+Math.floor(i/5)*10, c:CAPS[i%CAPS.length], p:Math.random()*6}));
+let st={mode:"idle",t:0,color:"#ee4266"};
+function rect(x,y,w,h,c){ mx.fillStyle=c; mx.fillRect(x,y,w,h); }
+function capsule(x,y,c){ rect(x+1,y,6,8,c); rect(x,y+1,8,6,c); rect(x+2,y+1,2,2,"#fff8"); rect(x+1,y+3,6,1,"#0003"); }
+function drawMachine(){
+  const t=st.t, shake=st.mode==="shake"?((t>>1)%2?2:-2):0;
+  mx.clearRect(0,0,96,112);
+  mx.save(); mx.translate(shake,0);
+  rect(14,96,68,6,"#000");                       // 그림자/받침
+  rect(16,24,64,72,"#000"); rect(18,26,60,68,"#ee4266"); rect(18,26,60,4,"#ff7b94"); // 몸체
+  rect(20,6,56,50,"#000"); rect(22,8,52,46,"#bfe9ff"); rect(24,10,6,30,"#ffffff66"); // 유리 돔
+  caps.forEach(c=>{ const bob=st.mode==="shake"?Math.round(Math.sin(t/2+c.p)*3):Math.round(Math.sin(t/12+c.p)); capsule(c.x,c.y+bob,c.c); });
+  rect(30,58,36,8,"#000"); rect(32,60,32,4,"#ffd23f"); rect(34,61,28,2,"#fff");   // 간판
+  rect(58,72,14,14,"#000"); rect(60,74,10,10,"#888"); // 레버 판
+  const ang=st.mode==="shake"?1:0; rect(64,70+ang*6,2,8,"#000"); rect(62,66+ang*8,6,6,"#ffd23f"); // 레버
+  rect(24,72,28,20,"#000"); rect(26,74,24,16,"#1b1b2f");                            // 배출구
+  if(st.mode==="drop"){ const y=Math.min(t*3+40,76); capsule(33,y,st.color); }
+  if(st.mode==="done"){ capsule(33,76,st.color); }
+  mx.restore();
+}
+function tickMachine(){
+  st.t++; drawMachine();
+  if(st.mode==="shake"&&st.t>40){ st.mode="drop"; st.t=0; }
+  else if(st.mode==="drop"&&st.t>14){ st.mode="done"; st.t=0; reveal(); }
+  else if(st.mode==="done"&&st.t>30){ st.mode="idle"; st.t=0; btn.disabled=false; }
+}
+setInterval(tickMachine,50);
+
+/* ---------- 게임 로직 ---------- */
+const btn=document.getElementById("pull");
+const LS_HIST="exgacha.hist", LS_CLIENT="exgacha.client";
+let hist=JSON.parse(localStorage.getItem(LS_HIST)||"[]");
+let clientId=localStorage.getItem(LS_CLIENT)||(crypto.randomUUID?crypto.randomUUID():String(Math.random()).slice(2));
+localStorage.setItem(LS_CLIENT,clientId);
+let current=null, frame=0;
+
+function roll(){
+  const total=EXERCISES.reduce((s,e)=>s+e.w,0); let r=Math.random()*total;
+  for(const e of EXERCISES){ if((r-=e.w)<0) return e; } return EXERCISES[0];
+}
+btn.onclick=()=>{
+  btn.disabled=true; document.getElementById("result").classList.remove("show");
+  current=roll(); st={mode:"shake",t:0,color:CAPS[Math.floor(Math.random()*CAPS.length)]};
+};
+function reveal(){
+  const e=current, res=document.getElementById("result");
+  const rar=document.getElementById("rar"); rar.textContent=e.rar+" · "+RAR_LABEL[e.rar]; rar.className="rar "+e.rar;
+  document.getElementById("name").textContent=e.name;
+  document.getElementById("desc").textContent=e.desc;
+  res.classList.add("show"); drawSprite(document.getElementById("sprite"),e.id,frame);
+  const rec={ex:e.id,rarity:e.rar,at:new Date().toISOString()};
+  hist.unshift(rec); hist=hist.slice(0,50); localStorage.setItem(LS_HIST,JSON.stringify(hist));
+  renderDex(); renderHist(); saveRemote(rec);
+}
+
+/* ---------- 도감 / 기록 ---------- */
+const dex=document.getElementById("dex"), dexCanvas={};
+EXERCISES.forEach(e=>{ const d=document.createElement("div"); const c=document.createElement("canvas"); c.width=c.height=16;
+  d.appendChild(c); const s=document.createElement("span"); d.appendChild(s); dex.appendChild(d); dexCanvas[e.id]={d,c,s}; });
+function renderDex(){
+  const got=new Set(hist.map(h=>h.ex));
+  EXERCISES.forEach(e=>{ const x=dexCanvas[e.id]; x.d.className=got.has(e.id)?"":"lock"; x.s.textContent=got.has(e.id)?e.name:"???"; drawSprite(x.c,e.id,frame); });
+}
+function renderHist(){
+  const ul=document.getElementById("hist"); ul.innerHTML="";
+  if(!hist.length){ ul.innerHTML="<li>아직 뽑은 운동이 없어요</li>"; return; }
+  hist.slice(0,10).forEach(h=>{ const e=EXERCISES.find(x=>x.id===h.ex); const li=document.createElement("li");
+    const t=new Date(h.at); li.innerHTML=`<span>[${h.rarity}] ${e?e.name:h.ex}</span><span>${t.getMonth()+1}/${t.getDate()} ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")}</span>`;
+    ul.appendChild(li); });
+}
+setInterval(()=>{ frame^=1; if(current&&document.getElementById("result").classList.contains("show")) drawSprite(document.getElementById("sprite"),current.id,frame); renderDex(); },400);
+
+/* ---------- Supabase (config.js 에 URL/KEY 가 있을 때만) ---------- */
+const SB=window.SUPABASE_CONFIG||{}; const sbOn=!!(SB.url&&SB.anonKey);
+const statusEl=document.getElementById("status");
+function sbFetch(path,opt={}){ return fetch(SB.url+"/rest/v1/"+path,{...opt,headers:{apikey:SB.anonKey,Authorization:"Bearer "+SB.anonKey,"Content-Type":"application/json",...(opt.headers||{})}}); }
+async function saveRemote(rec){
+  if(!sbOn) return;
+  try{ const r=await sbFetch("pulls",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({client_id:clientId,exercise:rec.ex,rarity:rec.rarity})});
+       statusEl.textContent=r.ok?"☁ Supabase 저장 완료":"☁ 저장 실패 ("+r.status+")"; }catch(e){ statusEl.textContent="☁ 오프라인 - 기기에만 저장됨"; }
+}
+async function loadRemote(){
+  if(!sbOn){ statusEl.textContent="이 기기에만 저장돼요 (Supabase 미연결)"; return; }
+  try{ const r=await sbFetch("pulls?select=exercise,rarity,created_at&client_id=eq."+clientId+"&order=created_at.desc&limit=50");
+       if(r.ok){ const rows=await r.json(); if(rows.length){ hist=rows.map(x=>({ex:x.exercise,rarity:x.rarity,at:x.created_at})); localStorage.setItem(LS_HIST,JSON.stringify(hist)); } statusEl.textContent="☁ Supabase 연결됨"; }
+       else statusEl.textContent="☁ 불러오기 실패 ("+r.status+")"; }catch(e){ statusEl.textContent="☁ 오프라인"; }
+  renderDex(); renderHist();
+}
+renderDex(); renderHist(); loadRemote(); drawMachine();
+</script>
+</body>
+</html>
