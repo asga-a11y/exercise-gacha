@@ -48,7 +48,7 @@
   <div id="board"></div>
   <div id="msg"></div>
   <div class="lv">난이도
-    <select id="level"><option value="0">쉬움</option><option value="1" selected>보통</option><option value="2">어려움</option></select>
+    <select id="level"><option value="0">쉬움</option><option value="1" selected>보통</option><option value="2">어려움</option><option value="3">최고수</option></select>
   </div>
   <button class="btn" id="restart">↻ 재시작</button>
 </div>
@@ -112,11 +112,40 @@ function aiMove(){
   const ms=moves(bd,W); const lv=+document.getElementById("level").value; let pick;
   if(lv===0) pick=ms[Math.floor(Math.random()*ms.length)];
   else if(lv===1) pick=ms.reduce((a,m)=>m.f.length>a.f.length?m:a);
+  else if(lv===3) pick=minimaxPick(bd,5);
   else pick=ms.reduce((a,m)=>{ const s=WEIGHT[m.r][m.c]+m.f.length-moves2(m)*3; return (!a||s>a.s)?{m,s}:a; },null).m;
   busy=false; apply(bd,pick,W); last={r:pick.r,c:pick.c}; turn=B; render(pick.f); next();
 }
 function moves2(m){ const t=bd.map(r=>r.slice()); apply(t,m,W); return moves(t,B).length; } // 상대 선택지 수
 
+/* 최고수: 알파-베타 가지치기 미니맥스 (컴퓨터=W 가 최대화) */
+function evalBoard(b){
+  let pos=0,nb=0,nw=0;
+  for(let r=0;r<N;r++)for(let c=0;c<N;c++){ const v=b[r][c]; if(v){ pos+=v*-WEIGHT[r][c]; if(v===B)nb++; else nw++; } }
+  const mob=moves(b,W).length-moves(b,B).length;
+  const empties=64-nb-nw;
+  return empties>10 ? pos + mob*6 : (nw-nb)*10 + pos*0.2;
+}
+function search(b,depth,p,alpha,beta){
+  const ms=moves(b,p);
+  if(depth===0) return evalBoard(b);
+  if(!ms.length){
+    if(!moves(b,-p).length){ const [nb,nw]=count(b); return (nw-nb)*1000; }
+    return search(b,depth-1,-p,alpha,beta);
+  }
+  ms.sort((x,y)=>WEIGHT[y.r][y.c]-WEIGHT[x.r][x.c]);
+  if(p===W){ let best=-Infinity;
+    for(const m of ms){ const t=b.map(r=>r.slice()); apply(t,m,W); best=Math.max(best,search(t,depth-1,B,alpha,beta)); alpha=Math.max(alpha,best); if(alpha>=beta)break; }
+    return best;
+  } else { let best=Infinity;
+    for(const m of ms){ const t=b.map(r=>r.slice()); apply(t,m,B); best=Math.min(best,search(t,depth-1,W,alpha,beta)); beta=Math.min(beta,best); if(alpha>=beta)break; }
+    return best; }
+}
+function minimaxPick(b,depth){
+  let best=null,bs=-Infinity;
+  for(const m of moves(b,W)){ const t=b.map(r=>r.slice()); apply(t,m,W); const sc=search(t,depth-1,B,-Infinity,Infinity); if(sc>bs){bs=sc;best=m;} }
+  return best;
+}
 function finish(){
   over=true; render(); const [nb,nw]=count(bd);
   msg.textContent=nb>nw?`🎉 승리! ${nb} : ${nw}`:nb<nw?`😢 패배... ${nb} : ${nw}`:`🤝 무승부 ${nb} : ${nw}`;
